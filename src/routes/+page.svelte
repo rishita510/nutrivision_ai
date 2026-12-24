@@ -32,10 +32,14 @@
   names = Object.keys(FOODS);
  }
  const load = async () => meals = await db.meals.orderBy('date').reverse().toArray();
+ const rescale = (i: Item, g: number): Item => {
+  const r = g / i.grams;
+  return { ...i, grams: g, kcal: i.kcal*r, protein: i.protein*r, carbs: i.carbs*r, fat: i.fat*r };
+ };
  async function regram(meal: Meal, k: number, g: number) {
   if (!(g > 0)) return;
-  const m = $state.snapshot(meal), i = m.items[k], r = g / i.grams;
-  m.items[k] = { ...i, grams: g, kcal: i.kcal*r, protein: i.protein*r, carbs: i.carbs*r, fat: i.fat*r };
+  const m = $state.snapshot(meal);
+  m.items[k] = rescale(m.items[k], g);
   await db.meals.put(m); await load();
  }
  onMount(() => { load(); run(async () => {
@@ -56,8 +60,8 @@
   const added = makeItem('oil', oil * 0.92); if (added) draft.push(added);
  });
  const save = () => run(async () => {
-  await db.meals.add({ date: today(), items: $state.snapshot(draft) });
-  draft = []; await load(); tab = 'Today';
+  await db.meals.add({ date: today(), items: $state.snapshot(draft), ...(photo && { photo: await shrink(photo) }) });
+  draft = []; photo = undefined; notes = ''; oil = 0; await load(); tab = 'Today';
  });
  async function download() {
   const a = document.createElement('a');
@@ -86,7 +90,9 @@
  <label>Description and cooking method<textarea bind:value={notes}></textarea></label>
  <label>Added oil (ml), not counted in the description<input type="number" min="0" bind:value={oil}></label>
  <button disabled={busy || (!photo && !notes)} onclick={ai}>Estimate meal</button>
- <ul>{#each draft as i, k}<li>{i.name}, {Math.round(i.grams)} g, {Math.round(i.kcal)} kcal ({i.source})
+ <ul>{#each draft as i, k}<li>{i.name}, {Math.round(i.kcal)} kcal ({i.source})
+  <label>Grams<input type="number" min="1" value={Math.round(i.grams)}
+    onchange={e => { const g = e.currentTarget.valueAsNumber; if (g > 0) draft[k] = rescale(draft[k], g); }}></label>
   <button onclick={() => draft.splice(k, 1)}>Remove</button></li>{/each}</ul>
  {#if draft.length}
   {@const k = total(draft).kcal}
@@ -113,6 +119,7 @@
  {#if shown.length}<p>Total: {Math.round(total(shown.flatMap(m => m.items)).kcal)} kcal</p>
  {:else}<p>No meals on this day.</p>{/if}
  <ul>{#each shown as m}<li>{Math.round(total(m.items).kcal)} kcal
+  {#if m.photo}<img class="rounded-xl my-2 max-h-48" src={m.photo} alt={'Meal: ' + m.items.map(i => i.name).join(', ')}>{/if}
   {#each m.items as i, k}<label>{i.name} (grams, {i.source})<input type="number" min="1" value={i.grams}
     onchange={e => regram(m, k, e.currentTarget.valueAsNumber)}></label>{/each}
   <button onclick={() => run(async () => { await db.meals.delete(m.id!); await load(); })}>Delete</button></li>{/each}</ul>
