@@ -1,9 +1,11 @@
 <script lang="ts">
  import { onMount } from 'svelte';
+ import { base } from '$app/paths';
+ import Foods from '$lib/Foods.svelte';
  import { db, today, exportData, importData, type Meal } from '$lib/db';
- import { FOODS, makeItem, total, type Item } from '$lib/nutrition';
+ import { FOODS, setLibrary, makeItem, total, type Food, type Item } from '$lib/nutrition';
  import { PROVIDERS, analyze, shrink } from '$lib/ai';
- const tabs = ['Today','Log','Diary','Settings'];
+ const tabs = ['Today','Log','Diary','Foods','Settings'];
  let tab = $state('Today'), meals = $state<Meal[]>([]), draft = $state<Item[]>([]);
  let name = $state(''), grams = $state(100), notes = $state(''), oil = $state(0), msg = $state(''), busy = $state(false);
  let photo = $state<File>(), provider = $state<keyof typeof PROVIDERS>('openai');
@@ -24,8 +26,20 @@
  ] as string[]);
  const shown = $derived(meals.filter(m => m.date === picked));
  const shift = (n: number) => month = new Date(month.getFullYear(), month.getMonth() + n, 1);
+ let names = $state(Object.keys(FOODS)), seed: Food[] = [];
+ async function refresh() {
+  setLibrary([...seed, ...await db.foods.toArray()]);
+  names = Object.keys(FOODS);
+ }
  const load = async () => meals = await db.meals.orderBy('date').reverse().toArray();
- onMount(() => { load(); const s = localStorage.getItem('cfg'); if (s) ({ provider, cfg } = JSON.parse(s)); });
+ async function regram(meal: Meal, k: number, g: number) {
+  if (!(g > 0)) return;
+  const m = $state.snapshot(meal), i = m.items[k], r = g / i.grams;
+  m.items[k] = { ...i, grams: g, kcal: i.kcal*r, protein: i.protein*r, carbs: i.carbs*r, fat: i.fat*r };
+  await db.meals.put(m); await load();
+ }
+ onMount(() => { load(); run(async () => {
+   const r = await fetch(`${base}/data/foods.json`); if (r.ok) seed = await r.json(); await refresh(); }); const s = localStorage.getItem('cfg'); if (s) ({ provider, cfg } = JSON.parse(s)); });
  const saveCfg = () => localStorage.setItem('cfg', JSON.stringify({ provider, cfg }));
  async function run(fn: () => Promise<unknown>) {
   busy = true; msg = '';
@@ -64,7 +78,7 @@
 {:else if tab === 'Log'}
  <h2>Add a food (works offline)</h2>
  <label>Food<input list="foods" bind:value={name}></label>
- <datalist id="foods">{#each Object.keys(FOODS) as f}<option value={f}></option>{/each}</datalist>
+ <datalist id="foods">{#each names as f}<option value={f}></option>{/each}</datalist>
  <label>Grams<input type="number" min="1" bind:value={grams}></label>
  <button onclick={add}>Add food</button>
  <h2>Or estimate with AI</h2>
@@ -98,8 +112,12 @@
  <h2>{nice(picked, { weekday: 'long', day: 'numeric', month: 'long' })}</h2>
  {#if shown.length}<p>Total: {Math.round(total(shown.flatMap(m => m.items)).kcal)} kcal</p>
  {:else}<p>No meals on this day.</p>{/if}
- <ul>{#each shown as m}<li>{m.items.map(i => i.name).join(', ')} ({Math.round(total(m.items).kcal)} kcal)
+ <ul>{#each shown as m}<li>{Math.round(total(m.items).kcal)} kcal
+  {#each m.items as i, k}<label>{i.name} (grams, {i.source})<input type="number" min="1" value={i.grams}
+    onchange={e => regram(m, k, e.currentTarget.valueAsNumber)}></label>{/each}
   <button onclick={() => run(async () => { await db.meals.delete(m.id!); await load(); })}>Delete</button></li>{/each}</ul>
+{:else if tab === 'Foods'}
+ <Foods onchange={refresh} />
 {:else}
  <label>Provider<select bind:value={provider} onchange={() => { cfg = { ...PROVIDERS[provider], key: '' }; saveCfg(); }}>
   {#each Object.keys(PROVIDERS) as p}<option>{p}</option>{/each}</select></label>
@@ -107,7 +125,7 @@
  <label>API key (stored only in this browser)<input type="password" bind:value={cfg.key} onchange={saveCfg}></label>
  <button onclick={download}>Export data</button>
  <label>Import backup<input type="file" accept=".json" onchange={e => { const f = e.currentTarget.files?.[0];
-  if (f) run(async () => { await importData(await f.text()); await load(); msg = 'Backup imported'; }); }}></label>
+  if (f) run(async () => { await importData(await f.text()); await load(); await refresh(); msg = 'Backup imported'; }); }}></label>
 {/if}
 </main>
 
@@ -117,4 +135,3 @@
  .cal button { padding: .5rem 0; margin: 0; border: 2px solid transparent; }
  .cal button.has { border-color: var(--lime); }
 </style>
- 
